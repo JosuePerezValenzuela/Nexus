@@ -8,6 +8,8 @@ from langchain_core.messages import AIMessage
 from app.api.deps import get_graph_app
 from app.api.v1.endpoints import agent as agent_endpoint
 
+pytestmark = pytest.mark.api
+
 
 class _StubGraph:
     def __init__(self, response_text: str, safety_meta: dict[str, Any] | None) -> None:

@@ -3,7 +3,7 @@ import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import pytest
 
@@ -58,7 +58,14 @@ class _MarkerAwareRequest(Protocol):
     node: _MarkerAwareNode
 
 
+class _MarkerAwareItem(Protocol):
+    nodeid: str
+
+    def get_closest_marker(self, name: str) -> object | None: ...
+
+
 FakeSessionFactory = Callable[[], _FakeSessionContext]
+PRIMARY_LAYER_MARKERS = ("unit", "contract", "integration_light", "api")
 
 
 def _set_default_test_env() -> None:
@@ -79,9 +86,35 @@ _set_default_test_env()
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "unit: deterministic unit-level tests")
+    config.addinivalue_line("markers", "contract: deterministic contract-level tests")
     config.addinivalue_line(
-        "markers", "contract: deterministic contract-level tests"
+        "markers",
+        "integration_light: in-memory assembly tests without external infra",
     )
+    config.addinivalue_line("markers", "api: HTTP/API behavior compatibility tests")
+
+
+def pytest_collection_modifyitems(
+    config: Any,
+    items: list[Any],
+) -> None:
+    _ = config
+    errors: list[str] = []
+    for raw_item in items:
+        item = cast(_MarkerAwareItem, raw_item)
+        marker_count = sum(
+            1
+            for marker_name in PRIMARY_LAYER_MARKERS
+            if item.get_closest_marker(marker_name) is not None
+        )
+        if marker_count != 1:
+            errors.append(
+                f"{item.nodeid} must declare exactly one primary marker: "
+                f"{', '.join(PRIMARY_LAYER_MARKERS)}"
+            )
+
+    if errors:
+        raise pytest.UsageError("\n".join(errors))
 
 
 @pytest.fixture(autouse=True)

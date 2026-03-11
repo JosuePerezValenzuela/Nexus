@@ -10,6 +10,8 @@ from app.graph.nodes import safety_gate
 from app.graph.state import AgentState
 from app.schemas.safety import SafetyPath, SafetyReasonCode
 
+pytestmark = pytest.mark.contract
+
 
 def _build_state(user_text: str, draft_text: str) -> AgentState:
     return {

@@ -83,3 +83,14 @@ indent-style = "space"
 
 [project.scripts]
 dev = "app.main:start"
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]
+markers = [
+    "unit: deterministic unit-level tests",
+    "contract: deterministic contract-level tests",
+    "integration_light: in-memory assembly tests without external infra",
+    "api: HTTP/API behavior compatibility tests",
+]
+junit_family = "xunit2"

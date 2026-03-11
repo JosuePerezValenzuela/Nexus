@@ -3,6 +3,8 @@ import pytest
 from app.schemas.safety import SafetyPath, SafetyReasonCode
 from app.services import safety_gate_service
 
+pytestmark = pytest.mark.unit
+
 
 # Verifica que sintomas severos de hipoglucemia disparen escalamiento urgente.
 def test_detects_urgent_hypoglycemia_and_escalates() -> None:
