@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import PromptTemplate
@@ -6,7 +7,7 @@ from langchain_huggingface import HuggingFaceEmbeddings, HuggingFaceEndpointEmbe
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, SecretStr
 
-from app.core.config import settings
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -24,42 +25,53 @@ class LLMService:
     Su unica responsabilidad es proveer instancias configuradas del LLM y Embeddings
     """
 
-    def __init__(self):
-        # Lectura de variables de entorno
+    def __init__(self) -> None:
+        settings = get_settings()
         self.api_base = settings.LLM_HOST
         self.api_key = SecretStr(settings.VLLM_API_KEY)
         self.model_name = settings.LLM_MODEL_NAME
+        self._llm: ChatOpenAI | None = None
+        self._embeddings: (
+            HuggingFaceEmbeddings | HuggingFaceEndpointEmbeddings | None
+        ) = None
 
-        # Orquestador
-        self.llm = ChatOpenAI(
-            model=self.model_name,
-            base_url=self.api_base,
-            api_key=self.api_key,
-            temperature=0.3,
-            streaming=True,
-            max_tokens=2048,  # type: ignore
-        )
-
-        # Embeddings
-        app_env = settings.ENVIRONMENT
-        model_id = "intfloat/multilingual-e5-large"
-
-        if app_env == "production":
-            logger.info(" MODO PRODUCCION: Uso de HuggingFace API")
-            self.embeddings = HuggingFaceEndpointEmbeddings(
-                model=model_id,
-                task="feature-extraction",
-                huggingfacehub_api_token=settings.HF_TOKEN,
+    @property
+    def llm(self) -> ChatOpenAI:
+        if self._llm is None:
+            self._llm = ChatOpenAI(
+                model=self.model_name,
+                base_url=self.api_base,
+                api_key=self.api_key,
+                temperature=0.3,
+                streaming=True,
+                max_tokens=2048,  # type: ignore
             )
-        else:
-            logger.info("Modo desarrollo: Cargando el modelo de embeddings")
-            self.embeddings = HuggingFaceEmbeddings(
-                model_name=model_id,
-                model_kwargs={"device": "cpu"},
-                encode_kwargs={
-                    "normalize_embeddings": True
-                },  # Ayuda a la similitud de coseno
-            )
+        return self._llm
+
+    @property
+    def embeddings(self) -> HuggingFaceEmbeddings | HuggingFaceEndpointEmbeddings:
+        if self._embeddings is None:
+            settings = get_settings()
+            model_id = "intfloat/multilingual-e5-large"
+
+            if settings.ENVIRONMENT == "production":
+                logger.info(" MODO PRODUCCION: Uso de HuggingFace API")
+                self._embeddings = HuggingFaceEndpointEmbeddings(
+                    model=model_id,
+                    task="feature-extraction",
+                    huggingfacehub_api_token=settings.HF_TOKEN,
+                )
+            else:
+                logger.info("Modo desarrollo: Cargando el modelo de embeddings")
+                self._embeddings = HuggingFaceEmbeddings(
+                    model_name=model_id,
+                    model_kwargs={"device": "cpu"},
+                    encode_kwargs={
+                        "normalize_embeddings": True
+                    },  # Ayuda a la similitud de coseno
+                )
+
+        return self._embeddings
 
     async def get_embedding(self, text: str) -> list[float]:
         """
@@ -142,5 +154,28 @@ class LLMService:
             )  # noqa: E501
             return [original_query]
 
+_llm_service_cache: LLMService | None = None
 
-llm_service = LLMService()
+
+def get_llm_service() -> LLMService:
+    global _llm_service_cache
+
+    if _llm_service_cache is None:
+        _llm_service_cache = LLMService()
+
+    return _llm_service_cache
+
+
+def reset_llm_service_cache() -> None:
+    global _llm_service_cache
+    _llm_service_cache = None
+
+
+class _LLMServiceShim:
+    """Compatibility shim so old imports keep working during migration."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_llm_service(), name)
+
+
+llm_service = _LLMServiceShim()

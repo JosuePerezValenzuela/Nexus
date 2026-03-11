@@ -1,5 +1,5 @@
-from functools import lru_cache  # FastAPI Way, crea la config una vez y la reutiliza
-from typing import Literal
+from functools import lru_cache
+from typing import Any, Literal
 
 from pydantic import PostgresDsn, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -75,9 +75,21 @@ class Settings(BaseSettings):
 
 
 @lru_cache
-def get_settings():
+def get_settings() -> Settings:
     return Settings()  # type: ignore
 
 
-# Instaciamos la configuracion una sola vez para importarla donde sea
-settings = get_settings()
+class _SettingsShim:
+    """Compatibility shim to avoid eager settings creation on import."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_settings(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(get_settings(), name, value)
+
+
+# Temporary compatibility alias.
+# Why this exists: direct `settings = get_settings()` at import time makes tests
+# harder to isolate because imports eagerly create runtime state.
+settings = _SettingsShim()

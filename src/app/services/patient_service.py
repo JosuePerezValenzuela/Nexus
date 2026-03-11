@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Any
 
 from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
@@ -111,5 +112,28 @@ class PatientService:
             today.year - born.year - ((today.month, today.day) < (born.month, born.day))
         )  # noqa: E501
 
+_patient_service_cache: PatientService | None = None
 
-patient_service = PatientService()
+
+def get_patient_service() -> PatientService:
+    global _patient_service_cache
+
+    if _patient_service_cache is None:
+        _patient_service_cache = PatientService()
+
+    return _patient_service_cache
+
+
+def reset_patient_service_cache() -> None:
+    global _patient_service_cache
+    _patient_service_cache = None
+
+
+class _PatientServiceShim:
+    """Compatibility shim for legacy imports during seam migration."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_patient_service(), name)
+
+
+patient_service = _PatientServiceShim()

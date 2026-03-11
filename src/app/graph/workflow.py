@@ -11,23 +11,37 @@ from app.graph.prompt import MEDICAL_AGENT_PROMPT, PATIENT_WORKER_PROMPT
 from app.graph.state import AgentState
 from app.graph.tools.patients import lookup_patient_history
 from app.graph.tools.rag import search_knowledge_base
-from app.services.llm_service import llm_service
+from app.services.llm_service import get_llm_service
 
 # --- DEFINICION DE WORKERS (SUB-GRAFOS) ---
 # En lugar de nodos simples, creamos agents ReAct completos par cada especialista
 # Esto asegura que ellos mismos ejecuten sus herramientas y devuelvan el resultado
 
-# Worker 1: Especialista en Documentos (RAG)
-docs_agent = create_react_agent(  # type: ignore
-    model=llm_service.llm,
-    tools=[search_knowledge_base],
-)
+_docs_agent: Any = None
+_data_agent: Any = None
 
-# Worker 2: Especialista en Pacientes (SQL)
-data_agent = create_react_agent(  # type: ignore
-    model=llm_service.llm,
-    tools=[lookup_patient_history],
-)
+
+def _get_docs_agent() -> Any:
+    global _docs_agent
+    if _docs_agent is None:
+        # Before: module import bound tools + model eagerly.
+        # Now: worker agents are created on first use.
+        # This keeps imports test-friendly and avoids eager LLM wiring.
+        _docs_agent = create_react_agent(  # type: ignore
+            model=get_llm_service().llm,
+            tools=[search_knowledge_base],
+        )
+    return _docs_agent
+
+
+def _get_data_agent() -> Any:
+    global _data_agent
+    if _data_agent is None:
+        _data_agent = create_react_agent(  # type: ignore
+            model=get_llm_service().llm,
+            tools=[lookup_patient_history],
+        )
+    return _data_agent
 
 
 # Funcion helper para invocar a los sub-agentes y formatear la salida
@@ -35,7 +49,7 @@ async def call_docs_agent(state: AgentState) -> dict[str, Any]:
     sys_msg = SystemMessage(content=MEDICAL_AGENT_PROMPT)
     inputs = {"messages": [sys_msg] + state["messages"]}
     # Invocamos al sub-grafo
-    result = await docs_agent.ainvoke(inputs)  # type: ignore
+    result = await _get_docs_agent().ainvoke(inputs)  # type: ignore
     # Devolvemos el ultimo mensaje (Resp del agente)
     last_message: BaseMessage = result["messages"][-1]
     return {"messages": [last_message]}
@@ -44,7 +58,7 @@ async def call_docs_agent(state: AgentState) -> dict[str, Any]:
 async def call_data_agent(state: AgentState) -> dict[str, Any]:
     sys_msg = SystemMessage(content=PATIENT_WORKER_PROMPT)
     inputs = {"messages": [sys_msg] + state["messages"]}
-    result = await data_agent.ainvoke(inputs)  # type: ignore
+    result = await _get_data_agent().ainvoke(inputs)  # type: ignore
     last_message: BaseMessage = result["messages"][-1]
     return {"messages": [last_message]}
 

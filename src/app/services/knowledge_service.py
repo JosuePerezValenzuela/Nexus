@@ -12,19 +12,19 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core.config import settings
+from app.core.config import get_settings
 from app.models.knowledge import KnowledgeBase
 from app.schemas.knowledge import PDFResponse
-from app.services.llm_service import llm_service
+from app.services.llm_service import get_llm_service
 
 # Configuracion del Logger
 logger = logging.getLogger(__name__)
 
 
 class KnowledgeService:
-    def __init__(self):
-        # OPTIMIZACION: Cargamos el modelo UNA sola vez al iniciar la app
-        # Esto ahorra milisegundos valiosos en cada busqueda.
+    def __init__(self) -> None:
+        settings = get_settings()
+        # Mantener una sola instancia evita recargas costosas por request.
         logger.info(f"Cargando modelo Raranker: {settings.RAG_RERANKER_MODEL}...")
         self.ranker = Ranker(model_name=settings.RAG_RERANKER_MODEL, cache_dir="opt")
         logger.info("Modelo Reranker listo en memoria.")
@@ -45,7 +45,7 @@ class KnowledgeService:
         text_to_embed = f"passage: {full_text}"
 
         # Generamos el vector y devolviendo la lista de floats
-        vector = await llm_service.get_embedding(text_to_embed)
+        vector = await get_llm_service().get_embedding(text_to_embed)
 
         # Asignar el vector al objeto
         document_data.embedding = vector
@@ -83,6 +83,7 @@ class KnowledgeService:
             docs = loader.load()  # Extrae el texto pagina por pagina
 
             # Chunking
+            settings = get_settings()
             text_splitter = RecursiveCharacterTextSplitter(
                 chunk_size=settings.RAG_CHUNK_SIZE,
                 chunk_overlap=settings.RAG_CHUNK_OVERLAP,
@@ -97,7 +98,7 @@ class KnowledgeService:
             async def get_embedding_controlled(text: str):
                 async with semaphore:
                     # Añadimos el prefijo
-                    return await llm_service.get_embedding(f"passage: {text}")  # noqa: E501
+                    return await get_llm_service().get_embedding(f"passage: {text}")  # noqa: E501
 
             tasks = [get_embedding_controlled(split.page_content) for split in splits]
 
@@ -150,6 +151,7 @@ class KnowledgeService:
         """
         # 1. Generacion de multiqueries
         logger.info(f"Query original: {query}")
+        llm_service = get_llm_service()
         search_queries = await llm_service.generate_search_queries(
             query, context_summary
         )
@@ -226,5 +228,29 @@ class KnowledgeService:
 
         return final_docs
 
+_knowledge_service_cache: KnowledgeService | None = None
 
-knowledge_service = KnowledgeService()
+
+def get_knowledge_service() -> KnowledgeService:
+    global _knowledge_service_cache
+
+    if _knowledge_service_cache is None:
+        _knowledge_service_cache = KnowledgeService()
+
+    return _knowledge_service_cache
+
+
+def reset_knowledge_service_cache() -> None:
+    global _knowledge_service_cache
+    _knowledge_service_cache = None
+
+
+class _KnowledgeServiceShim:
+    """Compatibility shim for incremental migration to provider seams."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_knowledge_service(), name)
+
+
+# Temporary compatibility alias; provider is the primary path.
+knowledge_service = _KnowledgeServiceShim()
