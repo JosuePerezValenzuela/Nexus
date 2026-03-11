@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.graph.prompt import SUPERVISOR_PROMPT
 from app.graph.state import AgentState
-from app.services.llm_service import llm_service
+from app.services.llm_service import get_llm_service
 
 # Definimos las opciones de ruteo (El "menu" del supervisor)
 # FINISH: Cuando ya tiene la respuesta final para el usuario
@@ -38,7 +38,7 @@ prompt = ChatPromptTemplate.from_messages(  # type: ignore
 
 # El nodo supervisor
 async def supervisor_node(state: AgentState):  # type: ignore
-    supervisor_chain = prompt | llm_service.llm.with_structured_output(  # type: ignore
+    supervisor_chain = prompt | get_llm_service().llm.with_structured_output(  # type: ignore
         RouteResponse, method="json_mode"
     )
 

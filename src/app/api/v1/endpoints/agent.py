@@ -1,12 +1,12 @@
 import logging
-from typing import Any, TypedDict, cast
+from typing import Annotated, Any, Protocol, TypedDict, cast
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from langchain_core.messages import HumanMessage
 
+from app.api.deps import get_graph_app
 from app.core.config import settings
 from app.core.limiter import limiter
-from app.graph.workflow import graph
 from app.schemas.chat import ChatRequest, ChatResponse, ChatSafetyMeta
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,10 @@ class GraphResult(TypedDict, total=False):
     safety_meta: dict[str, object]
 
 
+class GraphApp(Protocol):
+    async def ainvoke(self, inputs: dict[str, Any]) -> dict[str, Any]: ...
+
+
 def _safe_content(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -27,7 +31,11 @@ def _safe_content(content: Any) -> str:
 
 @router.post("/chat", response_model=ChatResponse, response_model_exclude_none=True)
 @limiter.limit("7/hour; 10/day")  # type: ignore
-async def chat_with_agente(request: Request, body: ChatRequest):
+async def chat_with_agente(
+    request: Request,
+    body: ChatRequest,
+    graph_app: Annotated[GraphApp, Depends(get_graph_app)],
+):
     """
     Endpoint para conversar con el Workflow principal.
     """
@@ -39,7 +47,7 @@ async def chat_with_agente(request: Request, body: ChatRequest):
         inputs = {"messages": [HumanMessage(content=body.message)]}
 
         # Ejecucion asincrona
-        raw_result = await graph.ainvoke(inputs)  # type: ignore
+        raw_result = await graph_app.ainvoke(inputs)
         result = cast(GraphResult, raw_result)
 
         # 2. Extraemos el ultimo mensaje (La respuesta final del asistente)

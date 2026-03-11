@@ -2,7 +2,7 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from app.graph.prompt import SPECIALIST_PROMPT
 from app.graph.state import AgentState
-from app.services.llm_service import llm_service
+from app.services.llm_service import get_llm_service
 
 
 async def specialist_node(state: AgentState):
@@ -19,7 +19,7 @@ async def specialist_node(state: AgentState):
     )
 
     # Cadena
-    chain = prompt | llm_service.llm  # type: ignore
+    chain = prompt | get_llm_service().llm  # type: ignore
 
     # Invocacion al llm
     response = await chain.ainvoke(state)  # type: ignore

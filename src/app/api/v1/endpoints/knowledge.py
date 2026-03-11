@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.deps import get_knowledge_service_dep
 from app.core.session import get_db
 from app.models.knowledge import KnowledgeBase
 from app.schemas.knowledge import (
@@ -12,13 +13,14 @@ from app.schemas.knowledge import (
     KnowledgeRead,
     PDFResponse,
 )
-from app.services.knowledge_service import knowledge_service
+from app.services.knowledge_service import KnowledgeService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 SessionDep = Annotated[AsyncSession, Depends(get_db)]
+KnowledgeServiceDep = Annotated[KnowledgeService, Depends(get_knowledge_service_dep)]
 
 
 # 1. POST
@@ -26,7 +28,10 @@ SessionDep = Annotated[AsyncSession, Depends(get_db)]
 # -> KnowledgeBase: Lo que devuelve la función internamente (Objeto DB completo)
 @router.post("/", response_model=KnowledgeRead)
 async def create_knowledge(
-    *, session: SessionDep, item: KnowledgeCreate
+    *,
+    session: SessionDep,
+    item: KnowledgeCreate,
+    knowledge_service: KnowledgeServiceDep,
 ) -> KnowledgeBase:  # 👈 AQUI: Especificamos que devolvemos un objeto de base de datos
     """
     Recibe un documento, lo vectoriza y lo guarda.
@@ -44,6 +49,7 @@ async def create_knowledge(
 @router.get("/", response_model=list[KnowledgeRead])
 async def read_knowledge(
     session: SessionDep,
+    knowledge_service: KnowledgeServiceDep,
 ) -> list[KnowledgeBase]:  # 👈 AQUI: Devolvemos una lista de objetos de BD
     """
     Obtiene todos los documentos de la base de conocimiento.
@@ -53,7 +59,11 @@ async def read_knowledge(
 
 # 3. Post para subir PDF
 @router.post("/upload-pdf", response_model=PDFResponse)
-async def upload_pdf(session: SessionDep, file: UploadFile = File(...)) -> PDFResponse:
+async def upload_pdf(
+    session: SessionDep,
+    knowledge_service: KnowledgeServiceDep,
+    file: UploadFile = File(...),
+) -> PDFResponse:
     """
     Sube un PDF, lo divide en fragmentos y lo guarda en la base vetorial
     """
@@ -74,6 +84,7 @@ async def upload_pdf(session: SessionDep, file: UploadFile = File(...)) -> PDFRe
 async def search_knowledge(
     query: str,
     session: SessionDep,
+    knowledge_service: KnowledgeServiceDep,
     limit: int = 5,
 ) -> list[KnowledgeBase]:
     """

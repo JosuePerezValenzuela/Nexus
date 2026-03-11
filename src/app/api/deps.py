@@ -1,12 +1,12 @@
-from app.graph.workflow import graph
+from app.graph.workflow import get_graph
 from app.services.knowledge_service import get_knowledge_service
 from app.services.llm_service import get_llm_service
+from app.services.naive_service import naiveRAGService
 from app.services.patient_service import get_patient_service
 
 
 def get_graph_app():
-    # Keep this adapter thin so endpoints can override dependencies in tests.
-    return graph
+    return get_graph()
 
 
 def get_llm_service_dep():
@@ -19,3 +19,7 @@ def get_knowledge_service_dep():
 
 def get_patient_service_dep():
     return get_patient_service()
+
+
+def get_naive_service_dep():
+    return naiveRAGService

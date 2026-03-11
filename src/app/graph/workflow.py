@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from langchain_core.messages import BaseMessage, SystemMessage
@@ -17,51 +19,11 @@ from app.services.llm_service import get_llm_service
 # En lugar de nodos simples, creamos agents ReAct completos par cada especialista
 # Esto asegura que ellos mismos ejecuten sus herramientas y devuelvan el resultado
 
-_docs_agent: Any = None
-_data_agent: Any = None
-
-
-def _get_docs_agent() -> Any:
-    global _docs_agent
-    if _docs_agent is None:
-        # Before: module import bound tools + model eagerly.
-        # Now: worker agents are created on first use.
-        # This keeps imports test-friendly and avoids eager LLM wiring.
-        _docs_agent = create_react_agent(  # type: ignore
-            model=get_llm_service().llm,
-            tools=[search_knowledge_base],
-        )
-    return _docs_agent
-
-
-def _get_data_agent() -> Any:
-    global _data_agent
-    if _data_agent is None:
-        _data_agent = create_react_agent(  # type: ignore
-            model=get_llm_service().llm,
-            tools=[lookup_patient_history],
-        )
-    return _data_agent
-
-
-# Funcion helper para invocar a los sub-agentes y formatear la salida
-async def call_docs_agent(state: AgentState) -> dict[str, Any]:
-    sys_msg = SystemMessage(content=MEDICAL_AGENT_PROMPT)
-    inputs = {"messages": [sys_msg] + state["messages"]}
-    # Invocamos al sub-grafo
-    result = await _get_docs_agent().ainvoke(inputs)  # type: ignore
-    # Devolvemos el ultimo mensaje (Resp del agente)
-    last_message: BaseMessage = result["messages"][-1]
-    return {"messages": [last_message]}
-
-
-async def call_data_agent(state: AgentState) -> dict[str, Any]:
-    sys_msg = SystemMessage(content=PATIENT_WORKER_PROMPT)
-    inputs = {"messages": [sys_msg] + state["messages"]}
-    result = await _get_data_agent().ainvoke(inputs)  # type: ignore
-    last_message: BaseMessage = result["messages"][-1]
-    return {"messages": [last_message]}
-
+@dataclass(frozen=True)
+class WorkflowDeps:
+    llm_service_getter: Callable[[], Any]
+    search_knowledge_tool: Any
+    lookup_patient_tool: Any
 
 def route_supervisor(
     state: AgentState,
@@ -80,36 +42,88 @@ def route_supervisor(
     return next_node  # type: ignore
 
 
-# --- CONSTRUCCION DEL GRAFO PRINCIPAL ---
+def build_workflow(deps: WorkflowDeps) -> Any:
+    docs_agent: Any = None
+    data_agent: Any = None
 
-# Inicializacion del grafo
-workflow = StateGraph(AgentState)
+    def get_docs_agent() -> Any:
+        nonlocal docs_agent
+        if docs_agent is None:
+            docs_agent = create_react_agent(  # type: ignore
+                model=deps.llm_service_getter().llm,
+                tools=[deps.search_knowledge_tool],
+            )
+        return docs_agent
 
-# Agregamos los nodos
-workflow.add_node("supervisor", supervisor_node)  # type: ignore
-workflow.add_node("DOCS_AGENT", call_docs_agent)  # type: ignore
-workflow.add_node("DATA_AGENT", call_data_agent)  # type: ignore
-workflow.add_node("specialist", specialist_node)  # type: ignore
-workflow.add_node("safety_gate", safety_gate_node)  # type: ignore
+    def get_data_agent() -> Any:
+        nonlocal data_agent
+        if data_agent is None:
+            data_agent = create_react_agent(  # type: ignore
+                model=deps.llm_service_getter().llm,
+                tools=[deps.lookup_patient_tool],
+            )
+        return data_agent
 
-# Definimos el flujo (Edges)
+    async def call_docs_agent(state: AgentState) -> dict[str, Any]:
+        sys_msg = SystemMessage(content=MEDICAL_AGENT_PROMPT)
+        inputs = {"messages": [sys_msg] + state["messages"]}
+        result = await get_docs_agent().ainvoke(inputs)  # type: ignore
+        last_message: BaseMessage = result["messages"][-1]
+        return {"messages": [last_message]}
 
-# El inicio simpre va al Supervisor
-workflow.add_edge(START, "supervisor")
+    async def call_data_agent(state: AgentState) -> dict[str, Any]:
+        sys_msg = SystemMessage(content=PATIENT_WORKER_PROMPT)
+        inputs = {"messages": [sys_msg] + state["messages"]}
+        result = await get_data_agent().ainvoke(inputs)  # type: ignore
+        last_message: BaseMessage = result["messages"][-1]
+        return {"messages": [last_message]}
 
-# Router Condicional: Del supervisor a los Workers
-workflow.add_conditional_edges(
-    "supervisor",
-    route_supervisor,
-    {"DOCS_AGENT": "DOCS_AGENT", "DATA_AGENT": "DATA_AGENT", "FINISH": "specialist"},
-)
+    workflow = StateGraph(AgentState)
+    workflow.add_node("supervisor", supervisor_node)  # type: ignore
+    workflow.add_node("DOCS_AGENT", call_docs_agent)  # type: ignore
+    workflow.add_node("DATA_AGENT", call_data_agent)  # type: ignore
+    workflow.add_node("specialist", specialist_node)  # type: ignore
+    workflow.add_node("safety_gate", safety_gate_node)  # type: ignore
 
-# El ciclo de retorno: Los workers SIEMPRE reportan de vuelta al supervisor
-workflow.add_edge("DOCS_AGENT", "supervisor")
-workflow.add_edge("DATA_AGENT", "supervisor")
+    workflow.add_edge(START, "supervisor")
+    workflow.add_conditional_edges(
+        "supervisor",
+        route_supervisor,
+        {
+            "DOCS_AGENT": "DOCS_AGENT",
+            "DATA_AGENT": "DATA_AGENT",
+            "FINISH": "specialist",
+        },
+    )
+    workflow.add_edge("DOCS_AGENT", "supervisor")
+    workflow.add_edge("DATA_AGENT", "supervisor")
+    workflow.add_edge("specialist", "safety_gate")
+    workflow.add_edge("safety_gate", END)
 
-workflow.add_edge("specialist", "safety_gate")
-workflow.add_edge("safety_gate", END)
+    return workflow.compile()  # type: ignore
 
-# Compilacion
-graph = workflow.compile()  # type: ignore
+
+_graph_cache: Any = None
+
+
+def get_graph() -> Any:
+    global _graph_cache
+
+    if _graph_cache is None:
+        _graph_cache = build_workflow(
+            WorkflowDeps(
+                llm_service_getter=get_llm_service,
+                search_knowledge_tool=search_knowledge_base,
+                lookup_patient_tool=lookup_patient_history,
+            )
+        )
+
+    return _graph_cache
+
+
+def reset_graph_cache() -> None:
+    global _graph_cache
+    _graph_cache = None
+
+
+graph = get_graph()
