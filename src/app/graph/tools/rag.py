@@ -1,8 +1,8 @@
 from langchain_core.tools import tool  # type: ignore
 from pydantic import BaseModel, Field
 
-from app.core.session import async_session_factory
-from app.services.knowledge_service import knowledge_service
+from app.core.session import get_session_factory
+from app.services.knowledge_service import get_knowledge_service
 
 
 # Definicion del esquema de entrada
@@ -31,8 +31,11 @@ async def search_knowledge_base(query: str, patient_context: str | None = None) 
     Si tienes contexto del paciente pasalo por 'patient_context'.
     """
 
+    session_factory = get_session_factory()
+    knowledge_service = get_knowledge_service()
+
     # Abrimos sesion efimera
-    async with async_session_factory() as session:
+    async with session_factory() as session:
         try:
             # LLamamos al servicio pasando el contexto (si existe)
             results = await knowledge_service.search_similarity(
