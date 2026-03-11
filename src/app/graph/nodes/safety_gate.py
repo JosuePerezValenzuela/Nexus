@@ -2,7 +2,7 @@ from typing import Any, cast
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
-from app.core.config import settings
+from app.core.config import get_settings
 from app.core.observability import (
     increment_safety_gate_bypassed,
     increment_safety_gate_escalation,
@@ -63,6 +63,7 @@ async def safety_gate_node(state: AgentState) -> dict[str, Any]:
     draft_message = messages[-1]
     draft_text = _message_to_text(draft_message)
 
+    settings = get_settings()
     if not settings.SAFETY_GATE_ENABLED:
         return {}
 

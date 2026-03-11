@@ -40,8 +40,10 @@ class PatientService:
 
         # 1. Busqueda en Base de datos por nombre
         if name_query:
-            statement = select(Patient).where(
-                col(Patient.full_name).ilike(f"%{name_query}")
+            statement = (
+                select(Patient)
+                .where(col(Patient.full_name).ilike(f"%{name_query}"))
+                .options(selectinload(Patient.records))  # type: ignore
             )
 
             result = await session.exec(statement)

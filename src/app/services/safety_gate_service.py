@@ -1,7 +1,7 @@
 import re
 import unicodedata
 
-from app.core.config import settings
+from app.core.config import get_settings
 from app.schemas.safety import SafetyDecision, SafetyPath, SafetyReasonCode
 
 ESCALATION_TEMPLATE = (
@@ -242,5 +242,6 @@ def _humanize_reason_codes(reason_codes: list[SafetyReasonCode]) -> str:
 
 
 def _limit_reason_codes(reason_codes: list[SafetyReasonCode]) -> list[SafetyReasonCode]:
+    settings = get_settings()
     max_codes = max(1, settings.SAFETY_GATE_MAX_REASON_CODES)
     return reason_codes[:max_codes]

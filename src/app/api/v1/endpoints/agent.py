@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from langchain_core.messages import HumanMessage
 
 from app.api.deps import get_graph_app
-from app.core.config import settings
+from app.core.config import get_settings
 from app.core.limiter import limiter
 from app.schemas.chat import ChatRequest, ChatResponse, ChatSafetyMeta
 
@@ -62,6 +62,7 @@ async def chat_with_agente(
         logger.info(f"Respuesta generada: {response_text[:50]}....")
 
         response = ChatResponse(response=response_text)
+        settings = get_settings()
         if settings.SAFETY_GATE_ENABLED and settings.SAFETY_GATE_EXPOSE_METADATA:
             safety_meta = result.get("safety_meta")
             if isinstance(safety_meta, dict):

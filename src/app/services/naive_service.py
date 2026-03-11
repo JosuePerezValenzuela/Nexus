@@ -4,7 +4,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.knowledge import KnowledgeBase
-from app.services.llm_service import llm_service
+from app.services.llm_service import get_llm_service
 
 
 class NaiveRAGService:
@@ -17,6 +17,7 @@ class NaiveRAGService:
         """
 
         # 1. Vectorizacion
+        llm_service = get_llm_service()
         query_vector = await llm_service.get_embedding(f"query: {query}")
 
         # 2. Busqueda semantica
@@ -62,4 +63,21 @@ class NaiveRAGService:
         }
 
 
-naiveRAGService = NaiveRAGService()
+_naive_service_cache: NaiveRAGService | None = None
+
+
+def get_naive_rag_service() -> NaiveRAGService:
+    global _naive_service_cache
+
+    if _naive_service_cache is None:
+        _naive_service_cache = NaiveRAGService()
+
+    return _naive_service_cache
+
+
+def reset_naive_rag_service_cache() -> None:
+    global _naive_service_cache
+    _naive_service_cache = None
+
+
+naiveRAGService = get_naive_rag_service()
