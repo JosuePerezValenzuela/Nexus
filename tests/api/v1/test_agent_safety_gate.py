@@ -1,12 +1,12 @@
-import importlib
-import sys
-from types import ModuleType
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+
+from app.api.deps import get_graph_app
+from app.api.v1.endpoints import agent as agent_endpoint
 
 
 class _StubGraph:
@@ -21,31 +21,15 @@ class _StubGraph:
         return result
 
 
-def _load_agent_module_with_stub_graph(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    response_text: str,
-    safety_meta: dict[str, Any] | None,
-):
-    workflow_stub = ModuleType("app.graph.workflow")
-    workflow_module = cast(Any, workflow_stub)
-    workflow_module.graph = _StubGraph(
-        response_text=response_text,
-        safety_meta=safety_meta,
-    )
-    monkeypatch.setitem(sys.modules, "app.graph.workflow", workflow_stub)
-    sys.modules.pop("app.api.v1.endpoints.agent", None)
-    return importlib.import_module("app.api.v1.endpoints.agent")
-
-
-def _build_test_client(agent_module: Any) -> TestClient:
+def _build_test_client(stub_graph: _StubGraph) -> TestClient:
     app = FastAPI()
-    app.state.limiter = agent_module.limiter
-    app.include_router(agent_module.router, prefix="/api/v1/agent")
+    app.state.limiter = agent_endpoint.limiter
+    app.dependency_overrides[get_graph_app] = lambda: stub_graph
+    app.include_router(agent_endpoint.router, prefix="/api/v1/agent")
+
     return TestClient(app)
 
 
-# Verifica que un caso urgente en /chat fuerce salida de plantilla de escalamiento.
 def test_chat_endpoint_forces_escalation_output_for_urgent_case(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -53,8 +37,7 @@ def test_chat_endpoint_forces_escalation_output_for_urgent_case(
         "Esto puede ser una situacion urgente. No puedo indicar dosis ni confirmar "
         "diagnosticos. Busca atencion medica inmediata ahora."
     )
-    agent_module = _load_agent_module_with_stub_graph(
-        monkeypatch,
+    stub_graph = _StubGraph(
         response_text=urgent_text,
         safety_meta={
             "path": "escalation",
@@ -63,10 +46,10 @@ def test_chat_endpoint_forces_escalation_output_for_urgent_case(
             "sanitized": False,
         },
     )
-    monkeypatch.setattr(agent_module.settings, "SAFETY_GATE_ENABLED", True)
-    monkeypatch.setattr(agent_module.settings, "SAFETY_GATE_EXPOSE_METADATA", True)
+    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_EXPOSE_METADATA", True)
 
-    with _build_test_client(agent_module) as client:
+    with _build_test_client(stub_graph) as client:
         response = client.post(
             "/api/v1/agent/chat",
             json={"message": "Tengo diabetes y confusion intensa"},
@@ -79,12 +62,10 @@ def test_chat_endpoint_forces_escalation_output_for_urgent_case(
     assert payload["safety"]["path"] == "escalation"
 
 
-# Verifica que la metadata de safety se oculte cuando el toggle esta desactivado.
 def test_chat_endpoint_hides_safety_metadata_when_exposure_is_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    agent_module = _load_agent_module_with_stub_graph(
-        monkeypatch,
+    stub_graph = _StubGraph(
         response_text="Respuesta segura de ejemplo.",
         safety_meta={
             "path": "pass_through",
@@ -93,10 +74,10 @@ def test_chat_endpoint_hides_safety_metadata_when_exposure_is_disabled(
             "sanitized": False,
         },
     )
-    monkeypatch.setattr(agent_module.settings, "SAFETY_GATE_ENABLED", True)
-    monkeypatch.setattr(agent_module.settings, "SAFETY_GATE_EXPOSE_METADATA", False)
+    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_EXPOSE_METADATA", False)
 
-    with _build_test_client(agent_module) as client:
+    with _build_test_client(stub_graph) as client:
         response = client.post(
             "/api/v1/agent/chat",
             json={"message": "Que es la prediabetes?"},

@@ -27,9 +27,6 @@ def test_importing_agent_endpoint_is_side_effect_safe() -> None:
     session_module = importlib.import_module("app.core.session")
 
     assert hasattr(agent_module, "router")
-    # The endpoint still imports workflow's compatibility `graph` singleton.
-    # During phase 1 we only enforce that heavyweight model artifacts are not
-    # loaded as import side effects.
     if llm_module._llm_service_cache is not None:
         assert llm_module._llm_service_cache._embeddings is None
     assert knowledge_module._knowledge_service_cache is None

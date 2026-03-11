@@ -4,6 +4,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.core.session import reset_session_providers
+from app.graph.workflow import reset_graph_cache
 from app.services.knowledge_service import reset_knowledge_service_cache
 from app.services.llm_service import reset_llm_service_cache
 from app.services.patient_service import reset_patient_service_cache
@@ -27,6 +28,9 @@ _set_default_test_env()
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "unit: deterministic unit-level tests")
+    config.addinivalue_line(
+        "markers", "contract: deterministic contract-level tests"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +39,7 @@ def _reset_provider_caches() -> None:  # pyright: ignore[reportUnusedFunction]
     # Resetting between tests keeps each test independent.
     get_settings.cache_clear()
     reset_session_providers()
+    reset_graph_cache()
     reset_llm_service_cache()
     reset_knowledge_service_cache()
     reset_patient_service_cache()
