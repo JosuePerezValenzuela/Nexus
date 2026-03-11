@@ -1,4 +1,9 @@
 import os
+import socket
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from types import TracebackType
+from typing import Protocol, cast
 
 import pytest
 
@@ -8,6 +13,52 @@ from app.graph.workflow import reset_graph_cache
 from app.services.knowledge_service import reset_knowledge_service_cache
 from app.services.llm_service import reset_llm_service_cache
 from app.services.patient_service import reset_patient_service_cache
+
+
+@dataclass
+class SessionBoundaryTracker:
+    events: list[str] = field(default_factory=lambda: [])
+    factory_calls: int = 0
+    enters: int = 0
+    exits: int = 0
+    service_calls: int = 0
+    session: object = field(default_factory=object)
+
+
+class _FakeSessionContext:
+    def __init__(self, tracker: SessionBoundaryTracker) -> None:
+        self._tracker = tracker
+
+    async def __aenter__(self) -> object:
+        self._tracker.events.append("enter")
+        self._tracker.enters += 1
+        return self._tracker.session
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
+        _ = (exc_type, exc, tb)
+        self._tracker.events.append("exit")
+        self._tracker.exits += 1
+        return False
+
+
+def _network_blocked(*_args: object, **_kwargs: object) -> None:
+    raise RuntimeError("Network access is disabled for deterministic fast tests.")
+
+
+class _MarkerAwareNode(Protocol):
+    def get_closest_marker(self, name: str) -> object | None: ...
+
+
+class _MarkerAwareRequest(Protocol):
+    node: _MarkerAwareNode
+
+
+FakeSessionFactory = Callable[[], _FakeSessionContext]
 
 
 def _set_default_test_env() -> None:
@@ -43,3 +94,32 @@ def _reset_provider_caches() -> None:  # pyright: ignore[reportUnusedFunction]
     reset_llm_service_cache()
     reset_knowledge_service_cache()
     reset_patient_service_cache()
+
+
+@pytest.fixture
+def fake_session_boundary() -> tuple[SessionBoundaryTracker, FakeSessionFactory]:
+    tracker = SessionBoundaryTracker()
+
+    def _factory() -> _FakeSessionContext:
+        tracker.events.append("factory")
+        tracker.factory_calls += 1
+        return _FakeSessionContext(tracker)
+
+    return tracker, _factory
+
+
+@pytest.fixture(autouse=True)
+def disable_network_for_fast_tests(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    marker_request = cast(_MarkerAwareRequest, request)
+    is_fast_lane = (
+        marker_request.node.get_closest_marker("unit") is not None
+        or marker_request.node.get_closest_marker("contract") is not None
+    )
+    if not is_fast_lane:
+        return
+
+    monkeypatch.setattr(socket, "create_connection", _network_blocked)
+    monkeypatch.setattr(socket.socket, "connect", _network_blocked)
