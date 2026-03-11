@@ -7,6 +7,7 @@ from langchain_core.messages import AIMessage
 
 from app.api.deps import get_graph_app
 from app.api.v1.endpoints import agent as agent_endpoint
+from app.core.config import get_settings
 
 pytestmark = pytest.mark.api
 
@@ -48,8 +49,9 @@ def test_chat_endpoint_forces_escalation_output_for_urgent_case(
             "sanitized": False,
         },
     )
-    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_ENABLED", True)
-    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_EXPOSE_METADATA", True)
+    settings = get_settings()
+    monkeypatch.setattr(settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(settings, "SAFETY_GATE_EXPOSE_METADATA", True)
 
     with _build_test_client(stub_graph) as client:
         response = client.post(
@@ -76,8 +78,9 @@ def test_chat_endpoint_hides_safety_metadata_when_exposure_is_disabled(
             "sanitized": False,
         },
     )
-    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_ENABLED", True)
-    monkeypatch.setattr(agent_endpoint.settings, "SAFETY_GATE_EXPOSE_METADATA", False)
+    settings = get_settings()
+    monkeypatch.setattr(settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(settings, "SAFETY_GATE_EXPOSE_METADATA", False)
 
     with _build_test_client(stub_graph) as client:
         response = client.post(

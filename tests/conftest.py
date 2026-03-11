@@ -12,6 +12,7 @@ from app.core.session import reset_session_providers
 from app.graph.workflow import reset_graph_cache
 from app.services.knowledge_service import reset_knowledge_service_cache
 from app.services.llm_service import reset_llm_service_cache
+from app.services.naive_service import reset_naive_rag_service_cache
 from app.services.patient_service import reset_patient_service_cache
 
 
@@ -126,6 +127,7 @@ def _reset_provider_caches() -> None:  # pyright: ignore[reportUnusedFunction]
     reset_graph_cache()
     reset_llm_service_cache()
     reset_knowledge_service_cache()
+    reset_naive_rag_service_cache()
     reset_patient_service_cache()
 
 

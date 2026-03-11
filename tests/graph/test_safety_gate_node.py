@@ -6,6 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.core import observability
+from app.core.config import get_settings
 from app.graph.nodes import safety_gate
 from app.graph.state import AgentState
 from app.schemas.safety import SafetyPath, SafetyReasonCode
@@ -27,7 +28,7 @@ def _build_state(user_text: str, draft_text: str) -> AgentState:
 def test_safety_gate_node_returns_escalation_for_urgent_case(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(safety_gate.settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "SAFETY_GATE_ENABLED", True)
     observability.reset_counters()
 
     result = asyncio.run(
@@ -54,7 +55,7 @@ def test_safety_gate_node_returns_escalation_for_urgent_case(
 def test_safety_gate_node_keeps_pass_through_for_non_urgent_case(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(safety_gate.settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "SAFETY_GATE_ENABLED", True)
     observability.reset_counters()
 
     draft_text = "La prediabetes se aborda con habitos y controles periodicos."
@@ -80,7 +81,7 @@ def test_safety_gate_node_uses_fallback_when_service_fails(
     def _boom(_: str) -> str:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(safety_gate.settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "SAFETY_GATE_ENABLED", True)
     monkeypatch.setattr("app.services.safety_gate_service._normalize_text", _boom)
     observability.reset_counters()
 
@@ -109,7 +110,7 @@ def test_safety_gate_node_uses_fallback_when_service_fails(
 def test_safety_gate_counters_reconcile_triggered_bypassed_and_escalation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(safety_gate.settings, "SAFETY_GATE_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "SAFETY_GATE_ENABLED", True)
     observability.reset_counters()
 
     asyncio.run(
