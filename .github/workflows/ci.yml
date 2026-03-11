@@ -6,21 +6,26 @@ on:
   push:
     branches: ["master", "feature/**"]
 
+env:
+  ENVIRONMENT: test
+  POSTGRES_SERVER: localhost
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ci_user
+  POSTGRES_PASSWORD: ci_password
+  POSTGRES_DB: ci_db
+  HF_TOKEN: ci_dummy_hf_token
+  LLM_HOST: http://localhost:8000
+  VLLM_API_KEY: ci_dummy_vllm_key
+  LLM_MODEL_NAME: ci-model
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONHASHSEED: "0"
+
+permissions:
+  contents: read
+
 jobs:
   quality:
     runs-on: ubuntu-latest
-    env:
-      ENVIRONMENT: test
-      POSTGRES_SERVER: localhost
-      POSTGRES_PORT: "5432"
-      POSTGRES_USER: ci_user
-      POSTGRES_PASSWORD: ci_password
-      POSTGRES_DB: ci_db
-      HF_TOKEN: ci_dummy_hf_token
-      LLM_HOST: http://localhost:8000
-      VLLM_API_KEY: ci_dummy_vllm_key
-      LLM_MODEL_NAME: ci-model
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -53,5 +58,158 @@ jobs:
       - name: Pyright type check
         run: uv run pyright
 
-      - name: Pytest
-        run: uv run pytest
+  tests-fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Cache uv dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-uv-
+
+      - name: Sync dependencies
+        run: uv sync --group dev
+
+      - name: Run fast test lane with duration policy
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          START_TS=$(date +%s)
+          uv run pytest -m "unit or contract" --junitxml=artifacts/junit-fast.xml
+          END_TS=$(date +%s)
+          DURATION=$((END_TS - START_TS))
+          echo "tests-fast duration: ${DURATION}s"
+
+          if [ "$DURATION" -gt 300 ]; then
+            echo "::warning::tests-fast exceeded 5 minutes (${DURATION}s)."
+          fi
+
+          if [ "$DURATION" -gt 480 ]; then
+            echo "::error::tests-fast exceeded 8 minutes (${DURATION}s). Failing lane."
+            exit 1
+          fi
+
+      - name: Upload fast lane artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-fast
+          path: artifacts/junit-fast.xml
+          if-no-files-found: warn
+
+  tests-full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Cache uv dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-uv-
+
+      - name: Sync dependencies
+        run: uv sync --group dev
+
+      - name: Run full test lane
+        run: |
+          mkdir -p artifacts
+          uv run pytest -m "integration_light or api" --junitxml=artifacts/junit-full.xml
+
+      - name: Changed-lines coverage guard scaffold (warn only)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          WARN_ONLY_COVERAGE_GUARD: "true"
+        shell: bash
+        run: |
+          python - <<'PY'
+          from __future__ import annotations
+
+          import os
+          import subprocess
+
+          high_risk_prefixes = [
+              "src/app/graph/",
+              "src/app/core/session.py",
+              "src/app/services/llm_service.py",
+          ]
+          high_risk_exact = {"src/app/api/v1/endpoints/agent.py"}
+
+          base_sha = os.environ.get("BASE_SHA", "")
+          head_sha = os.environ.get("HEAD_SHA", "HEAD")
+          warn_only = os.environ.get("WARN_ONLY_COVERAGE_GUARD", "true").lower() == "true"
+
+          if not base_sha:
+              print("::warning::Coverage guard scaffold skipped: BASE_SHA is unavailable.")
+              raise SystemExit(0)
+
+          diff = subprocess.run(
+              ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"],
+              check=False,
+              capture_output=True,
+              text=True,
+          )
+          changed_files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+
+          touched_high_risk = [
+              file
+              for file in changed_files
+              if file in high_risk_exact
+              or any(file.startswith(prefix) for prefix in high_risk_prefixes)
+          ]
+
+          if not touched_high_risk:
+              print("No high-risk paths changed; coverage guard scaffold is idle.")
+              raise SystemExit(0)
+
+          message = (
+              "Changed-lines coverage guard is in WARN-ONLY scaffold mode. "
+              "Target policy: >=85% on changed high-risk lines. "
+              "Wire diff coverage tooling in a follow-up to make this blocking. "
+              f"Touched paths: {', '.join(touched_high_risk)}"
+          )
+          if warn_only:
+              print(f"::warning::{message}")
+              raise SystemExit(0)
+
+          print(f"::error::{message}")
+          raise SystemExit(1)
+          PY
+
+      - name: Upload full lane artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-full
+          path: artifacts/junit-full.xml
+          if-no-files-found: warn
