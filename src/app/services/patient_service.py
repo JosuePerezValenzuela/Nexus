@@ -5,8 +5,15 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-# Importacion de los modelos para poder hacer consultas
 from app.models.patient import Patient
+from app.schemas.data_agent import (
+    ClinicalRecordPayload,
+    DataAgentLookupInput,
+    DataAgentResult,
+    DataAgentStatus,
+    PatientCandidate,
+    PatientPayload,
+)
 
 
 class PatientService:
@@ -15,15 +22,10 @@ class PatientService:
         session: AsyncSession,
         name_query: str | None = None,
         patient_id: int | None = None,
-    ) -> str:  # noqa: E501
-        """
-        Busca un paciente por nombre
-          - Si es unico: Devuelve el reporte clinico completo.
-          - Si hay homonimos: Devuelve una lista para desambiguar
-        y genera un reporte clinico en texto para que el Agente IA pueda leerlo
-        y analizarlo
-        """
-        # Busqueda por id
+    ) -> DataAgentResult:
+        normalized_name = self._normalize_name_query(name_query)
+        lookup = DataAgentLookupInput(name=normalized_name, patient_id=patient_id)
+
         if patient_id:
             statement = (
                 select(Patient)
@@ -33,80 +35,110 @@ class PatientService:
             result = await session.exec(statement)
             patient = result.first()
 
-            if not patient and not name_query:
-                return f"Error: No existe ningun paciente con el ID {patient_id}"
+            if not patient and normalized_name is None:
+                return DataAgentResult(
+                    status=DataAgentStatus.NOT_FOUND,
+                    lookup=lookup,
+                    message=f"Error: No existe ningun paciente con el ID {patient_id}",
+                )
 
-            return self._generate_full_report(patient)  # type: ignore
+            if patient:
+                return self._build_result(patient, lookup)
 
-        # 1. Busqueda en Base de datos por nombre
-        if name_query:
+        if normalized_name:
             statement = (
                 select(Patient)
-                .where(col(Patient.full_name).ilike(f"%{name_query}"))
+                .where(col(Patient.full_name).ilike(f"%{normalized_name}%"))
                 .options(selectinload(Patient.records))  # type: ignore
             )
 
             result = await session.exec(statement)
             results = result.all()
 
-            # Caso A: No existe
             if not results:
-                return f" No se encontro ningun paciente con el nombre '{name_query}'."
+                return DataAgentResult(
+                    status=DataAgentStatus.NOT_FOUND,
+                    lookup=lookup,
+                    message=(
+                        f"No se encontro ningun paciente con el nombre '{normalized_name}'."
+                    ),
+                )
 
-            # Caso B: Ambiguedad
             if len(results) > 1:
-                msg = f" Encontre {len(results)} pacientes con el nombre '{name_query}' Por favor, se mas especifico (menciona el ID):\n"  # noqa: E501
-                for p in results:
-                    age = self._calculate_age(p.birth_date)
-                    msg += f" - ID: {p.id} | Nombre: {p.full_name} | Edad: {age} años\n"
-                return msg
+                return DataAgentResult(
+                    status=DataAgentStatus.AMBIGUOUS,
+                    lookup=lookup,
+                    message=(
+                        f"Encontre {len(results)} pacientes con el nombre '{normalized_name}' "
+                        "Por favor, se mas especifico (menciona el ID):"
+                    ),
+                    candidates=[
+                        PatientCandidate(
+                            id=patient.id,
+                            full_name=patient.full_name,
+                            age=self._calculate_age(patient.birth_date),
+                        )
+                        for patient in results
+                        if patient.id is not None
+                    ],
+                )
 
-            # Caso C: paciente Unico (Exito)
             patient = results[0]
-            return self._generate_full_report(patient)
+            return self._build_result(patient, lookup)
 
-        return " Debes proporcionar un nombre o un ID para buscar."
-
-    def _generate_full_report(self, patient: Patient) -> str:
-        """
-        Genera el texto detallado de un paciente especifico.
-        """
-        age = self._calculate_age(patient.birth_date)
-
-        report = (
-            f"## FICHA DEL PACIENTE (ID: {patient.id}**\n)"
-            f"Nombre: {patient.full_name}\n"
-            f"Edad: {age} años ({patient.birth_date})\n"
-            f"Sexo: {patient.gender}\n"
-            f"Antecedentes Familiares: {patient.family_history}\n"
-            f"--------------------------------------------\n"
-            f"**ESTADO ACTUAL**\n"
-            f"Diagnostico Base: {patient.diagnosis}\n"
-            f"Medicacion: {patient.current_medication or 'Ninguna reportada'}\n"
-            f"--------------------------------------------\n"
-            f" **EVOLUCION CLINICA (Historial)**\n"
+        return DataAgentResult(
+            status=DataAgentStatus.INVALID_QUERY,
+            lookup=lookup,
+            message="Debes proporcionar un nombre o un ID para buscar.",
         )
 
-        if not patient.records:
-            report += " (Sin registros de mediciones previas)\n"
-        else:
-            sorted_records = sorted(patient.records, key=lambda x: x.date)
-            for rec in sorted_records:
-                report += f" Fecha: {rec.date}\n"
-                report += f" Glucosa Ayunas: {rec.fasting_glucose} mg/dL\n"
-                if rec.post_prandial_glucose:
-                    report += (
-                        f" Glucosa Post-Prandial: {rec.post_prandial_glucose} mg/dL\n"  # noqa: E501
-                    )
-                if rec.hba1c:
-                    control = "(Controlado)" if rec.hba1c < 7.0 else "(Fuera de meta)"
-                    report += f" HbA1c: {rec.hba1c}% {control}\n"
-                report += f" Peso: {rec.weight_kg} kg (IMC: {rec.bmi})\n"
-                if rec.notes:
-                    report += f" Nota Medica: {rec.notes}\n"
-                report += "\n"
+    def _build_result(
+        self,
+        patient: Patient,
+        lookup: DataAgentLookupInput,
+    ) -> DataAgentResult:
+        age = self._calculate_age(patient.birth_date)
+        records = sorted(patient.records, key=lambda record: record.date)
 
-        return report
+        return DataAgentResult(
+            status=DataAgentStatus.SUCCESS,
+            lookup=lookup,
+            patient=PatientPayload(
+                id=self._require_patient_id(patient),
+                full_name=patient.full_name,
+                birth_date=patient.birth_date,
+                age=age,
+                gender=patient.gender,
+                family_history=patient.family_history,
+                diagnosis=patient.diagnosis,
+                current_medication=patient.current_medication,
+            ),
+            records=[
+                ClinicalRecordPayload(
+                    date=record.date,
+                    fasting_glucose=record.fasting_glucose,
+                    post_prandial_glucose=record.post_prandial_glucose,
+                    hba1c=record.hba1c,
+                    weight_kg=record.weight_kg,
+                    bmi=record.bmi,
+                    notes=record.notes,
+                )
+                for record in records
+            ],
+        )
+
+    def _normalize_name_query(self, name_query: str | None) -> str | None:
+        if name_query is None:
+            return None
+
+        normalized_name = name_query.strip()
+        return normalized_name or None
+
+    def _require_patient_id(self, patient: Patient) -> int:
+        if patient.id is None:
+            raise ValueError("Patient must have a persisted id before building payload.")
+
+        return patient.id
 
     def _calculate_age(self, born: date) -> int:
         today = date.today()

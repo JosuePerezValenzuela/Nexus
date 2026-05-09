@@ -1,18 +1,11 @@
 from langchain_core.tools import tool  # type: ignore
 
-# Actualizacion del esquema de entrada
-from pydantic import BaseModel, Field
-
 from app.core.session import get_session_factory
+from app.schemas.data_agent import DataAgentLookupInput, render_data_agent_result
 from app.services.patient_service import get_patient_service
 
 
-class PatientSearchInput(BaseModel):
-    name: str | None = Field(default=None, description="Nombre del paciente")
-    patient_id: int | None = Field(default=None, description="ID unico del paciente")
-
-
-@tool(args_schema=PatientSearchInput)
+@tool(args_schema=DataAgentLookupInput)
 async def lookup_patient_history(
     name: str | None = None, patient_id: int | None = None
 ) -> str:  # noqa: E501
@@ -25,7 +18,7 @@ async def lookup_patient_history(
     patient_service = get_patient_service()
 
     async with session_factory() as session:
-        # Pasamos ambos parametros al servicio
-        return await patient_service.get_patient_history(
+        result = await patient_service.get_patient_history(
             session, name_query=name, patient_id=patient_id
-        )  # noqa: E501
+        )
+        return render_data_agent_result(result)

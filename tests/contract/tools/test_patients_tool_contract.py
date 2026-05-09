@@ -1,10 +1,18 @@
 import asyncio
 from collections.abc import Callable
+from datetime import date
 from typing import Any, cast
 
 import pytest
 
 from app.graph.tools import patients
+from app.schemas.data_agent import (
+    ClinicalRecordPayload,
+    DataAgentLookupInput,
+    DataAgentResult,
+    DataAgentStatus,
+    PatientPayload,
+)
 
 
 class _ContractPatientService:
@@ -17,13 +25,37 @@ class _ContractPatientService:
         *,
         name_query: str | None,
         patient_id: int | None,
-    ) -> str:
+    ) -> DataAgentResult:
         self._tracker.events.append("service")
         self._tracker.service_calls += 1
         assert session is self._tracker.session
         assert name_query == "Laura"
         assert patient_id == 7
-        return "## FICHA DEL PACIENTE (ID: 7**\n)\nNombre: Laura"
+        return DataAgentResult(
+            status=DataAgentStatus.SUCCESS,
+            lookup=DataAgentLookupInput(name="Laura", patient_id=7),
+            patient=PatientPayload(
+                id=7,
+                full_name="Laura",
+                birth_date=date(1988, 5, 17),
+                age=37,
+                gender="F",
+                family_history=False,
+                diagnosis="Prediabetes",
+                current_medication=None,
+            ),
+            records=[
+                ClinicalRecordPayload(
+                    date=date(2025, 3, 10),
+                    fasting_glucose=118,
+                    post_prandial_glucose=None,
+                    hba1c=6.7,
+                    weight_kg=70,
+                    bmi=25.2,
+                    notes=None,
+                )
+            ],
+        )
 
 
 @pytest.mark.contract
@@ -49,7 +81,8 @@ def test_patients_tool_contract_response_and_session_boundary(
         ),
     )
 
-    assert result == "## FICHA DEL PACIENTE (ID: 7**\n)\nNombre: Laura"
+    assert result.startswith("Respuesta del DATA_AGENT")
+    assert "Laura" in result
     assert tracker.events == ["factory", "enter", "service", "exit"]
     assert tracker.factory_calls == 1
     assert tracker.enters == 1
