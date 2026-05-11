@@ -54,10 +54,6 @@ def _build_compiled_graph(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> 
                 if "query" in params:
                     tool_result = await tool(query="criterios diabetes")
                     calls.append("tool:docs")
-                else:
-                    tool_result = await tool(name="Ana")
-                    calls.append("tool:data")
-
                 return {"messages": [AIMessage(content=str(tool_result))]}  # type: ignore[arg-type]
 
         return _FakeAgent()
@@ -66,23 +62,25 @@ def _build_compiled_graph(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> 
         _ = patient_context
         return f"docs:{query}"
 
-    async def fake_data_tool(
-        name: str | None = None,
-        patient_id: int | None = None,
-    ) -> str:
-        _ = patient_id
-        return f"data:{name}"
+    def fake_build_data_agent_node(**_: Any) -> Any:
+        async def _fake_data_agent_node(_: dict[str, Any]) -> dict[str, Any]:
+            calls.append("node:data")
+            return {"messages": [AIMessage(content="data:Ana")]}  # type: ignore[arg-type]
+
+        return _fake_data_agent_node
 
     monkeypatch.setattr(workflow, "supervisor_node", fake_supervisor_node)
     monkeypatch.setattr(workflow, "specialist_node", fake_specialist_node)
     monkeypatch.setattr(workflow, "safety_gate_node", fake_safety_gate_node)
     monkeypatch.setattr(workflow, "create_react_agent", fake_create_react_agent)
+    monkeypatch.setattr(workflow, "build_data_agent_node", fake_build_data_agent_node)
 
     return workflow.build_workflow(
         workflow.WorkflowDeps(
             llm_service_getter=lambda: _FakeLLMService(),
             search_knowledge_tool=fake_docs_tool,
-            lookup_patient_tool=fake_data_tool,
+            patient_service_getter=lambda: object(),
+            session_factory_getter=lambda: object(),
         )
     )
 
@@ -117,7 +115,7 @@ def test_agent_endpoint_graph_provider_wires_nodes_and_tools(
         "supervisor:DOCS_AGENT",
         "tool:docs",
         "supervisor:DATA_AGENT",
-        "tool:data",
+        "node:data",
         "supervisor:FINISH",
         "specialist",
         "safety",

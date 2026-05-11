@@ -1,4 +1,14 @@
-from app.schemas.chat import ChatRequest, ChatResponse, ChatSafetyMeta
+from app.schemas.chat import (
+    ChatDataAgentEvidence,
+    ChatDataAgentTraceEntry,
+    ChatEvidence,
+    ChatMicroTrace,
+    ChatRequest,
+    ChatResponse,
+    ChatSafetyMeta,
+    ChatTrace,
+    ChatWorkflowTraceEntry,
+)
 from app.schemas.data_agent import (
     ClinicalRecordPayload,
     DataAgentLookupInput,
@@ -13,6 +23,12 @@ from app.schemas.safety import SafetyDecision, SafetyPath, SafetyReasonCode
 __all__ = [
     "ChatRequest",
     "ChatResponse",
+    "ChatTrace",
+    "ChatWorkflowTraceEntry",
+    "ChatDataAgentTraceEntry",
+    "ChatMicroTrace",
+    "ChatEvidence",
+    "ChatDataAgentEvidence",
     "ChatSafetyMeta",
     "ClinicalRecordPayload",
     "DataAgentLookupInput",

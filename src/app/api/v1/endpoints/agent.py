@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage
 from app.api.deps import get_graph_app
 from app.core.config import get_settings
 from app.core.limiter import limiter
-from app.schemas.chat import ChatRequest, ChatResponse, ChatSafetyMeta
+from app.schemas.chat import ChatEvidence, ChatRequest, ChatResponse, ChatSafetyMeta, ChatTrace
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +17,8 @@ router = APIRouter()
 class GraphResult(TypedDict, total=False):
     messages: list[Any]
     safety_meta: dict[str, object]
+    trace: dict[str, object]
+    evidence: dict[str, object]
 
 
 class GraphApp(Protocol):
@@ -67,6 +69,14 @@ async def chat_with_agente(
             safety_meta = result.get("safety_meta")
             if isinstance(safety_meta, dict):
                 response.safety = ChatSafetyMeta.model_validate(safety_meta)
+
+        trace = result.get("trace")
+        if isinstance(trace, dict):
+            response.trace = ChatTrace.model_validate(trace)
+
+        evidence = result.get("evidence")
+        if isinstance(evidence, dict):
+            response.evidence = ChatEvidence.model_validate(evidence)
 
         return response
 

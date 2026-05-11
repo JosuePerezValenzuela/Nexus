@@ -92,3 +92,59 @@ def test_chat_endpoint_hides_safety_metadata_when_exposure_is_disabled(
     payload = response.json()
     assert payload["response"] == "Respuesta segura de ejemplo."
     assert "safety" not in payload
+
+
+def test_chat_endpoint_exposes_minimal_trace_and_evidence() -> None:
+    stub_graph = _StubGraph(
+        response_text="Respuesta del DATA_AGENT\n\nPaciente recuperado.",
+        safety_meta=None,
+    )
+    original_ainvoke = stub_graph.ainvoke
+
+    async def _ainvoke(_: dict[str, Any]) -> dict[str, Any]:
+        result = await original_ainvoke({})
+        result["trace"] = {
+            "workflow": [
+                {"node": "supervisor", "decision": "DATA_AGENT"},
+                {"node": "supervisor", "decision": "FINISH"},
+            ],
+            "micro": {
+                "data_agent": [
+                    {"event": "lookup_extracted"},
+                    {"event": "service_completed", "status": "success"},
+                ]
+            },
+        }
+        result["evidence"] = {
+            "data_agent": {
+                "status": "success",
+                "summary": "Paciente Ana Lopez recuperado con 2 registros clinicos.",
+                "lookup": {"name": "Ana Lopez", "patient_id": 7},
+                "patient_id": 7,
+                "patient_name": "Ana Lopez",
+                "record_count": 2,
+                "candidate_count": 0,
+            }
+        }
+        return result
+
+    stub_graph.ainvoke = _ainvoke  # type: ignore[method-assign]
+
+    with _build_test_client(stub_graph) as client:
+        response = client.post(
+            "/api/v1/agent/chat",
+            json={"message": "Mostrame el historial de Ana Lopez"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["trace"]["workflow"][0] == {
+        "node": "supervisor",
+        "decision": "DATA_AGENT",
+    }
+    assert payload["trace"]["micro"]["data_agent"][1] == {
+        "event": "service_completed",
+        "status": "success",
+    }
+    assert payload["evidence"]["data_agent"]["patient_name"] == "Ana Lopez"
+    assert payload["evidence"]["data_agent"]["record_count"] == 2
