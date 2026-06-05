@@ -26,7 +26,7 @@ class PatientService:
         normalized_name = self._normalize_name_query(name_query)
         lookup = DataAgentLookupInput(name=normalized_name, patient_id=patient_id)
 
-        if patient_id:
+        if patient_id is not None:
             statement = (
                 select(Patient)
                 .where(Patient.id == patient_id)
@@ -35,15 +35,14 @@ class PatientService:
             result = await session.exec(statement)
             patient = result.first()
 
-            if not patient and normalized_name is None:
+            if not patient:
                 return DataAgentResult(
                     status=DataAgentStatus.NOT_FOUND,
                     lookup=lookup,
                     message=f"Error: No existe ningun paciente con el ID {patient_id}",
                 )
 
-            if patient:
-                return self._build_result(patient, lookup)
+            return self._build_result(patient, lookup)
 
         if normalized_name:
             statement = (

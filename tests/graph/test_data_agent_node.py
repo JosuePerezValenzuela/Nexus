@@ -12,6 +12,7 @@ from app.schemas.data_agent import (
     DataAgentLookupInput,
     DataAgentResult,
     DataAgentStatus,
+    PatientCandidate,
     PatientPayload,
 )
 
@@ -24,11 +25,16 @@ class _StubChain:
         return self._lookup
 
 
+class _FailingChain:
+    async def ainvoke(self, _: dict[str, object]) -> DataAgentLookupInput:
+        raise RuntimeError("structured extraction failed")
+
+
 class _StubPrompt:
-    def __init__(self, chain: _StubChain) -> None:
+    def __init__(self, chain: object) -> None:
         self._chain = chain
 
-    def __or__(self, _: object) -> _StubChain:
+    def __or__(self, _: object) -> object:
         return self._chain
 
 
@@ -69,6 +75,18 @@ def _session_factory() -> _FakeSessionContext:
     return _FakeSessionContext()
 
 
+def _make_node(
+    *, service_result: DataAgentResult
+) -> tuple[Any, _FakePatientService]:
+    fake_service = _FakePatientService(service_result)
+    node = data_agent.build_data_agent_node(
+        llm_service_getter=lambda: _StubLLMService(),
+        patient_service_getter=lambda: fake_service,
+        session_factory_getter=lambda: _session_factory,
+    )
+    return node, fake_service
+
+
 @pytest.mark.contract
 def test_data_agent_node_extracts_lookup_calls_service_and_stores_trace(
     monkeypatch: pytest.MonkeyPatch,
@@ -101,13 +119,7 @@ def test_data_agent_node_extracts_lookup_calls_service_and_stores_trace(
             )
         ],
     )
-    fake_service = _FakePatientService(service_result)
-
-    node = data_agent.build_data_agent_node(
-        llm_service_getter=lambda: _StubLLMService(),
-        patient_service_getter=lambda: fake_service,
-        session_factory_getter=lambda: _session_factory,
-    )
+    node, fake_service = _make_node(service_result=service_result)
 
     state: AgentState = {
         "messages": [HumanMessage(content="Mostrame el historial de Ana Lopez, ID 7")],
@@ -142,3 +154,123 @@ def test_data_agent_node_extracts_lookup_calls_service_and_stores_trace(
         "record_count": 1,
         "candidate_count": 0,
     }
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    ("service_result", "expected_status", "expected_message", "expected_candidates"),
+    [
+        (
+            DataAgentResult(
+                status=DataAgentStatus.AMBIGUOUS,
+                lookup=DataAgentLookupInput(name="Laura"),
+                message=(
+                    "Encontre 2 pacientes con el nombre 'Laura' "
+                    "Por favor, se mas especifico (menciona el ID):"
+                ),
+                candidates=[
+                    PatientCandidate(id=7, full_name="Laura Gomez", age=37),
+                    PatientCandidate(id=9, full_name="Laura Diaz", age=41),
+                ],
+            ),
+            "ambiguous",
+            "Encontre 2 pacientes con el nombre 'Laura' Por favor, se mas especifico (menciona el ID):",
+            2,
+        ),
+        (
+            DataAgentResult(
+                status=DataAgentStatus.NOT_FOUND,
+                lookup=DataAgentLookupInput(patient_id=999),
+                message="Error: No existe ningun paciente con el ID 999",
+            ),
+            "not_found",
+            "Error: No existe ningun paciente con el ID 999",
+            0,
+        ),
+        (
+            DataAgentResult(
+                status=DataAgentStatus.INVALID_QUERY,
+                lookup=DataAgentLookupInput(),
+                message="Debes proporcionar un nombre o un ID para buscar.",
+            ),
+            "invalid_query",
+            "Debes proporcionar un nombre o un ID para buscar.",
+            0,
+        ),
+    ],
+)
+def test_data_agent_node_handles_non_happy_path_service_results(
+    monkeypatch: pytest.MonkeyPatch,
+    service_result: DataAgentResult,
+    expected_status: str,
+    expected_message: str,
+    expected_candidates: int,
+) -> None:
+    lookup = service_result.lookup
+    monkeypatch.setattr(data_agent, "prompt", _StubPrompt(_StubChain(lookup)))
+    node, fake_service = _make_node(service_result=service_result)
+
+    state: AgentState = {
+        "messages": [HumanMessage(content="Busca el paciente")],
+        "next": None,
+    }
+
+    result = cast(dict[str, Any], asyncio.run(node(state)))
+
+    assert fake_service.calls == [(lookup.name, lookup.patient_id)]
+    assert str(result["messages"][0].content) == expected_message
+
+    trace = cast(dict[str, Any], result["trace"])
+    assert trace["micro"]["data_agent"][1]["event"] == "lookup_extracted"
+    assert trace["micro"]["data_agent"][2] == {
+        "event": "service_completed",
+        "status": expected_status,
+    }
+
+    artifacts = cast(dict[str, Any], result["artifacts"])
+    assert artifacts["data_agent"]["result"]["status"] == expected_status
+
+    evidence = cast(dict[str, Any], result["evidence"])
+    assert evidence["data_agent"] == {
+        "status": expected_status,
+        "summary": expected_message,
+        "lookup": lookup.model_dump(exclude_none=False),
+        "patient_id": None,
+        "patient_name": None,
+        "record_count": 0,
+        "candidate_count": expected_candidates,
+    }
+
+
+@pytest.mark.contract
+def test_data_agent_node_handles_structured_extraction_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(data_agent, "prompt", _StubPrompt(_FailingChain()))
+    service_result = DataAgentResult(
+        status=DataAgentStatus.INVALID_QUERY,
+        lookup=DataAgentLookupInput(),
+        message="Debes proporcionar un nombre o un ID para buscar.",
+    )
+    node, fake_service = _make_node(service_result=service_result)
+
+    state: AgentState = {
+        "messages": [HumanMessage(content="Mostrame algo del paciente")],
+        "next": None,
+    }
+
+    result = cast(dict[str, Any], asyncio.run(node(state)))
+
+    assert fake_service.calls == [(None, None)]
+    assert str(result["messages"][0].content) == service_result.message
+
+    trace = cast(dict[str, Any], result["trace"])
+    assert trace["micro"]["data_agent"][1] == {"event": "lookup_extraction_failed"}
+    assert trace["micro"]["data_agent"][2] == {
+        "event": "service_completed",
+        "status": "invalid_query",
+    }
+
+    artifacts = cast(dict[str, Any], result["artifacts"])
+    assert artifacts["data_agent"]["lookup"] == {"name": None, "patient_id": None}
+    assert artifacts["data_agent"]["result"]["status"] == "invalid_query"

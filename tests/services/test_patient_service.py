@@ -85,6 +85,25 @@ def test_get_patient_history_returns_invalid_query_for_blank_name() -> None:
     assert session.statements == []
 
 
+def test_get_patient_history_prioritizes_patient_id_without_name_fallback() -> None:
+    service = PatientService()
+    session = _FakeSession([_FakeExecResult(first_result=None)])
+
+    result = asyncio.run(
+        service.get_patient_history(
+            session,
+            name_query="Ana Lopez",
+            patient_id=999,
+        )
+    )
+
+    assert result.status is DataAgentStatus.NOT_FOUND
+    assert result.lookup.name == "Ana Lopez"
+    assert result.lookup.patient_id == 999
+    assert result.message == "Error: No existe ningun paciente con el ID 999"
+    assert len(session.statements) == 1
+
+
 def test_get_patient_history_returns_ambiguous_candidates() -> None:
     service = PatientService()
     session = _FakeSession(
