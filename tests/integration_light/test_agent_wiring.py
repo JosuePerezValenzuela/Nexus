@@ -27,7 +27,7 @@ def _build_compiled_graph(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> 
         route = routes[idx]
         route_idx["value"] += 1
         calls.append(f"supervisor:{route}")
-        return {"next": route}
+        return {"next": route, "decision_reason": f"route_{route.lower()}"}
 
     async def fake_specialist_node(_: dict[str, Any]) -> dict[str, list[AIMessage]]:
         calls.append("specialist")

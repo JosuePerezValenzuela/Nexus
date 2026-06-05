@@ -105,8 +105,16 @@ def test_chat_endpoint_exposes_minimal_trace_and_evidence() -> None:
         result = await original_ainvoke({})
         result["trace"] = {
             "workflow": [
-                {"node": "supervisor", "decision": "DATA_AGENT"},
-                {"node": "supervisor", "decision": "FINISH"},
+                {
+                    "node": "supervisor",
+                    "decision": "DATA_AGENT",
+                    "reason": "patient_data_required",
+                },
+                {
+                    "node": "supervisor",
+                    "decision": "FINISH",
+                    "reason": "patient_context_ready",
+                },
             ],
             "micro": {
                 "data_agent": [
@@ -141,6 +149,7 @@ def test_chat_endpoint_exposes_minimal_trace_and_evidence() -> None:
     assert payload["trace"]["workflow"][0] == {
         "node": "supervisor",
         "decision": "DATA_AGENT",
+        "reason": "patient_data_required",
     }
     assert payload["trace"]["micro"]["data_agent"][1] == {
         "event": "service_completed",

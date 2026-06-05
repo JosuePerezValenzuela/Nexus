@@ -12,7 +12,7 @@ from app.graph.nodes.safety_gate import safety_gate_node
 from app.graph.nodes.specialist import specialist_node
 from app.graph.nodes.supervisor import supervisor_node
 from app.graph.prompt import MEDICAL_AGENT_PROMPT
-from app.graph.state import AgentState
+from app.graph.state import AgentState, merge_trace
 from app.graph.tools.rag import search_knowledge_base
 from app.services.llm_service import get_llm_service
 from app.services.patient_service import get_patient_service
@@ -57,7 +57,17 @@ def build_workflow(deps: WorkflowDeps) -> Any:
         inputs = {"messages": [sys_msg] + state["messages"]}
         result = await get_docs_agent().ainvoke(inputs)  # type: ignore
         last_message: BaseMessage = result["messages"][-1]
-        return {"messages": [last_message]}
+        return {
+            "messages": [last_message],
+            "trace": merge_trace(
+                state,
+                workflow_entry={
+                    "node": "DOCS_AGENT",
+                    "decision": "invoke",
+                    "reason": "medical_research",
+                },
+            ),
+        }
 
     call_data_agent = build_data_agent_node(
         llm_service_getter=deps.llm_service_getter,

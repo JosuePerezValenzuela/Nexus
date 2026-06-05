@@ -132,7 +132,9 @@ def test_data_agent_node_extracts_lookup_calls_service_and_stores_trace(
     assert str(result["messages"][0].content).startswith("Respuesta del DATA_AGENT")
 
     trace = cast(dict[str, Any], result["trace"])
-    assert trace["workflow"] == [{"node": "DATA_AGENT", "decision": "invoke"}]
+    assert trace["workflow"] == [
+        {"node": "DATA_AGENT", "decision": "invoke", "reason": "patient_lookup"}
+    ]
     assert trace["micro"]["data_agent"][0]["event"] == "lookup_extraction_started"
     assert trace["micro"]["data_agent"][1]["event"] == "lookup_extracted"
     assert trace["micro"]["data_agent"][2] == {

@@ -30,6 +30,7 @@ class ChatSafetyMeta(BaseModel):
 class ChatWorkflowTraceEntry(BaseModel):
     node: str
     decision: str
+    reason: str
 
 
 class ChatDataAgentTraceEntry(BaseModel):

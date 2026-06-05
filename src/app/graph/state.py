@@ -1,11 +1,14 @@
-from typing import Annotated, Any, NotRequired, TypedDict, cast
+from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
 
 from langgraph.graph.message import add_messages  # type: ignore
+
+type SupervisorNext = Literal["DOCS_AGENT", "DATA_AGENT", "FINISH"]
 
 
 class WorkflowTraceEntry(TypedDict):
     node: str
     decision: str
+    reason: str
 
 
 class DataAgentMicroTraceEntry(TypedDict, total=False):
@@ -52,7 +55,8 @@ class AgentState(TypedDict):
     messages: Annotated[list[Any], add_messages]
 
     # Nuevo campo next para el supervisor y su siguiente paso
-    next: str | None
+    next: SupervisorNext | None
+    decision_reason: NotRequired[str | None]
 
     # Resultado opcional de safety gate para trazabilidad
     safety_meta: NotRequired[dict[str, Any]]

@@ -39,7 +39,11 @@ def build_data_agent_node(
         trace_state: AgentState = state
         trace = merge_trace(
             trace_state,
-            workflow_entry={"node": "DATA_AGENT", "decision": "invoke"},
+            workflow_entry={
+                "node": "DATA_AGENT",
+                "decision": "invoke",
+                "reason": "patient_lookup",
+            },
             data_agent_entry={"event": "lookup_extraction_started"},
         )
 
