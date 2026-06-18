@@ -1,29 +1,20 @@
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.deps import get_naive_service_dep
 from app.core.limiter import limiter
 from app.core.session import get_db
+from app.schemas.naive import NaiveChatRequest, NaiveChatResponse
 from app.services.naive_service import NaiveRAGService
 
 router = APIRouter()
 
 
-# Definimos el esquema de entrada (input)
-class ChatRequest(BaseModel):
-    query: str
-
-
-class ChatResponse(BaseModel):
-    answer: str
-
-
-@router.post("/naive", response_model=ChatResponse)
+@router.post("/naive", response_model=NaiveChatResponse)
 @limiter.limit("7/hour; 10/day")  # type: ignore
 async def chat_naive(
     request: Request,
-    body: ChatRequest,
+    body: NaiveChatRequest,
     session: AsyncSession = Depends(get_db),
     naive_service: NaiveRAGService = Depends(get_naive_service_dep),
 ):

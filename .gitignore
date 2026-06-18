@@ -36,3 +36,5 @@ wheels/
 openspec/
 
 backup.sql
+EVALUATION_TASKS.md
+EXPERIMENTAL_MATRIX_AND_RUBRICS.md

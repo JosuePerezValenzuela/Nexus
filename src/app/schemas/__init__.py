@@ -18,6 +18,7 @@ from app.schemas.data_agent import (
     PatientPayload,
     render_data_agent_result,
 )
+from app.schemas.naive import NaiveChatRequest, NaiveChatResponse, NaiveSource
 from app.schemas.safety import SafetyDecision, SafetyPath, SafetyReasonCode
 
 __all__ = [
@@ -36,6 +37,9 @@ __all__ = [
     "DataAgentStatus",
     "PatientCandidate",
     "PatientPayload",
+    "NaiveChatRequest",
+    "NaiveChatResponse",
+    "NaiveSource",
     "SafetyDecision",
     "SafetyPath",
     "SafetyReasonCode",
